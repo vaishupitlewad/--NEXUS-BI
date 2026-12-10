@@ -1,0 +1,14 @@
+﻿fastapi
+uvicorn[standard]
+sqlalchemy
+psycopg[binary]
+pandas
+numpy
+scikit-learn
+openai
+python-jose
+passlib
+python-multipart
+reportlab
+openpyxl
+python-dotenv
