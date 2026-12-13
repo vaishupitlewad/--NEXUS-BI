@@ -1,141 +1,216 @@
-﻿import { useState } from 'react'
-import { LayoutDashboard, ChartNoAxesCombined, ShoppingCart, Users, BrainCircuit, Settings, Search, Bell, Menu, TrendingUp, TrendingDown, DollarSign, Package, ArrowUpRight } from 'lucide-react'
-import { ResponsiveContainer, AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, BarChart, Bar } from 'recharts'
-import './App.css'
+﻿import React, { useState } from "react";
+import {
+  LayoutDashboard, Database, BrainCircuit, ChartNoAxesCombined,
 
-const salesData = [
-  { month: 'Jan', revenue: 12000, profit: 7200 },
-  { month: 'Feb', revenue: 18000, profit: 11000 },
-  { month: 'Mar', revenue: 15000, profit: 9000 },
-  { month: 'Apr', revenue: 24000, profit: 15000 },
-  { month: 'May', revenue: 21000, profit: 13000 },
-  { month: 'Jun', revenue: 30000, profit: 19000 },
-  { month: 'Jul', revenue: 27000, profit: 17000 },
-]
+  Upload, FileText, LogOut, TrendingUp, Rows3,
+  Columns3, AlertTriangle, Sparkles, Send, RefreshCw
+} from "lucide-react";
+import {
+  ResponsiveContainer, LineChart, Line, BarChart, Bar,
+  XAxis, YAxis, Tooltip, CartesianGrid
+} from "recharts";
+import "./App.css";
 
-const transactions = [
-  { id: '#NX-2041', customer: 'Olivia Martin', product: 'Premium Plan', amount: '$2,400', status: 'Completed' },
-  { id: '#NX-2042', customer: 'Jackson Lee', product: 'Business Suite', amount: '$1,850', status: 'Pending' },
-  { id: '#NX-2043', customer: 'Isabella Chen', product: 'Enterprise Plan', amount: '$3,200', status: 'Completed' },
-  { id: '#NX-2044', customer: 'William Kim', product: 'Starter Plan', amount: '$950', status: 'Completed' },
-]
+const API = "http://127.0.0.1:8000";
 
-function App() {
-  const [active, setActive] = useState('Overview')
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+type Analysis = {
+  rows:number; columns:number; missing_values:number; duplicate_rows:number;
+  column_names:string[]; numeric_columns:string[];
+  statistics:Record<string,{mean:number;min:number;max:number;sum:number}>;
+  chart:{labels:string[];series:Record<string,number[]>};
+  preview:Record<string,string>[];
+};
 
-  const navItems = [
-    { name: 'Overview', icon: LayoutDashboard },
-    { name: 'Analytics', icon: ChartNoAxesCombined },
-    { name: 'Sales', icon: ShoppingCart },
-    { name: 'Customers', icon: Users },
-    { name: 'AI Analyst', icon: BrainCircuit },
-  ]
+export default function App() {
+  const [token,setToken] = useState(localStorage.getItem("nexus_token") || "");
+  const [user,setUser] = useState(JSON.parse(localStorage.getItem("nexus_user") || "null"));
+  const [authMode,setAuthMode] = useState("login");
+  const [name,setName] = useState("");
+  const [email,setEmail] = useState("");
+  const [password,setPassword] = useState("");
+  const [page,setPage] = useState("Dashboard");
+  const [dataset,setDataset] = useState("");
+  const [filename,setFilename] = useState("");
+  const [analysis,setAnalysis] = useState<Analysis|null>(null);
+  const [question,setQuestion] = useState("");
+  const [answer,setAnswer] = useState("");
+  const [forecast,setForecast] = useState<any>(null);
+  const [busy,setBusy] = useState(false);
+  const [error,setError] = useState("");
+
+  async function request(path:string, options:any={}) {
+    const res = await fetch(API+path,{
+      ...options,
+      headers:{
+        ...(options.body instanceof FormData ? {} : {"Content-Type":"application/json"}),
+        ...(token ? {Authorization:"Bearer "+token}:{}),
+        ...options.headers
+      }
+    });
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.detail || "Request failed");
+    return data;
+  }
+
+  async function authenticate(e:React.FormEvent) {
+    e.preventDefault(); setError(""); setBusy(true);
+    try {
+      const path=authMode==="login" ? "/api/login" : "/api/register";
+      const body=authMode==="login" ? {email,password} : {name,email,password};
+      const data=await request(path,{method:"POST",body:JSON.stringify(body)});
+      if(authMode==="register") {
+        setAuthMode("login");
+        setError("Account created. Please login.");
+      } else {
+        setToken(data.token); setUser(data.user);
+        localStorage.setItem("nexus_token",data.token);
+        localStorage.setItem("nexus_user",JSON.stringify(data.user));
+      }
+    } catch(err:any){setError(err.message);}
+    finally{setBusy(false);}
+  }
+
+  async function logout() {
+    try { await request("/api/logout",{method:"POST"}); } catch {}
+    localStorage.removeItem("nexus_token");
+    localStorage.removeItem("nexus_user");
+    setToken(""); setUser(null); setAnalysis(null); setDataset("");
+  }
+
+  async function uploadFile(file?:File) {
+    if(!file)return;
+    setBusy(true); setError(""); setForecast(null);
+    try {
+      const form=new FormData(); form.append("file",file);
+      const data=await request("/api/upload",{method:"POST",body:form});
+      setDataset(data.dataset_id); setFilename(data.filename);
+      const result=await request("/api/analyze/"+data.dataset_id);
+      setAnalysis(result); setPage("Analytics");
+    } catch(err:any){setError(err.message);}
+    finally{setBusy(false);}
+  }
+
+  async function refreshAnalysis() {
+    if(!dataset)return;
+    setBusy(true);
+    try {setAnalysis(await request("/api/analyze/"+dataset));}
+    catch(err:any){setError(err.message);}
+    finally{setBusy(false);}
+  }
+
+  async function askAI(e:React.FormEvent) {
+    e.preventDefault();
+    if(!dataset || !question.trim())return;
+    setBusy(true);setAnswer("");setError("");
+    try {
+      const data=await request("/api/ask/"+dataset,{
+        method:"POST",body:JSON.stringify({question})
+      });
+      setAnswer(data.answer);
+    } catch(err:any){setError(err.message);}
+    finally{setBusy(false);}
+  }
+
+  async function getForecast() {
+    if(!dataset)return;
+    setBusy(true);setError("");
+    try {setForecast(await request("/api/forecast/"+dataset));}
+    catch(err:any){setError(err.message);}
+    finally{setBusy(false);}
+  }
+
+  async function downloadReport() {
+    try {
+      const res=await fetch(API+"/api/report/"+dataset,{
+        headers:{Authorization:"Bearer "+token}
+      });
+      if(!res.ok)throw new Error("Report generation failed");
+      const blob=await res.blob();
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement("a");
+      a.href=url;a.download="nexus-bi-report.pdf";a.click();
+      URL.revokeObjectURL(url);
+    } catch(err:any){setError(err.message);}
+  }
+
+  if(!token) return (
+    <div className="auth-screen">
+      <div className="auth-card">
+        <div className="brand-mark"><BrainCircuit size={30}/></div>
+        <h1>NEXUS <span>BI</span></h1>
+        <p className="muted">AI-Powered Business Intelligence Platform</p>
+        <h2>{authMode==="login"?"Welcome back":"Create your account"}</h2>
+        <form onSubmit={authenticate}>
+          {authMode==="register" && <input placeholder="Full name" value={name} onChange={e=>setName(e.target.value)} required/>}
+          <input type="email" placeholder="Email address" value={email} onChange={e=>setEmail(e.target.value)} required/>
+          <input type="password" placeholder="Password (minimum 8 characters)" value={password} onChange={e=>setPassword(e.target.value)} minLength={8} required/>
+          <button className="primary full" disabled={busy}>{busy?"Please wait...":authMode==="login"?"Sign in":"Create account"}</button>
+        </form>
+        {error&&<p className="error">{error}</p>}
+        <p className="switch" onClick={()=>{setAuthMode(authMode==="login"?"register":"login");setError("");}}>
+          {authMode==="login"?"New to NEXUS BI? Create account":"Already registered? Sign in"}
+        </p>
+      </div>
+    </div>
+  );
+
+  const chartData=analysis?.chart.labels.map((label,i)=>{
+    const row:any={name:label};
+    Object.entries(analysis.chart.series).forEach(([key,values])=>row[key]=values[i]);
+    return row;
+  }) || [];
+  const seriesNames=analysis ? Object.keys(analysis.chart.series):[];
 
   return (
     <div className="app-shell">
-      <aside className={`sidebar ${sidebarOpen ? '' : 'collapsed'}`}>
-        <div className="brand">
-          <div className="brand-icon"><ChartNoAxesCombined size={23} /></div>
-          {sidebarOpen && <span>NEXUS<span className="brand-light">BI</span></span>}
-        </div>
-        <p className="nav-label">WORKSPACE</p>
-        <nav>
-          {navItems.map(item => (
-            <button key={item.name} className={`nav-item ${active === item.name ? 'active' : ''}`} onClick={() => setActive(item.name)}>
-              <item.icon size={19} />
-              {sidebarOpen && <span>{item.name}</span>}
-            </button>
-          ))}
-        </nav>
+      <aside className="sidebar">
+        <div className="logo"><div className="brand-mark"><BrainCircuit/></div><div><b>NEXUS BI</b><small>INTELLIGENCE PLATFORM</small></div></div>
+        <div className="nav-label">WORKSPACE</div>
+        {[
+          ["Dashboard",LayoutDashboard],["Data Workspace",Database],
+          ["Analytics",ChartNoAxesCombined],["AI Advisor",BrainCircuit],
+          ["Forecasting",TrendingUp],["Reports",FileText]
+        ].map(([label,Icon]:any)=><button key={label} className={"nav-item "+(page===label?"active":"")} onClick={()=>setPage(label)}><Icon size={18}/>{label}</button>)}
         <div className="sidebar-bottom">
-          <button className="nav-item"><Settings size={19} />{sidebarOpen && <span>Settings</span>}</button>
-          <div className="user-card">
-            <div className="avatar">VP</div>
-            {sidebarOpen && <div><strong>Vaishnavi P.</strong><small>Administrator</small></div>}
-          </div>
+          <div className="user-box"><div className="avatar">{user?.name?.[0]||"N"}</div><div><b>{user?.name||"User"}</b><small>{user?.email}</small></div></div>
+          <button className="nav-item" onClick={logout}><LogOut size={18}/>Sign out</button>
         </div>
       </aside>
 
-      <main className="main-area">
-        <header className="topbar">
-          <button className="icon-button" onClick={() => setSidebarOpen(!sidebarOpen)}><Menu size={21} /></button>
-          <div className="breadcrumb">Workspace <span>/</span> <strong>{active}</strong></div>
-          <div className="top-actions">
-            <div className="search-box"><Search size={17} /><input placeholder="Search anything..." /></div>
-            <button className="icon-button notification"><Bell size={20} /><i /></button>
-            <div className="avatar">VP</div>
-          </div>
-        </header>
+      <main className="main">
+        <header className="topbar"><div><span className="eyebrow">BUSINESS INTELLIGENCE</span><h2>{page}</h2></div><div className="top-right"><span className="status-dot"/> System online <span className="avatar">{user?.name?.[0]||"N"}</span></div></header>
+        <div className="content">
+          {error&&<div className="error-banner">{error}<button onClick={()=>setError("")}>×</button></div>}
 
-        <section className="content">
-          <div className="welcome-row">
-            <div><p className="eyebrow">BUSINESS INTELLIGENCE PLATFORM</p><h1>{active === 'Overview' ? 'Business Overview' : active}</h1><p className="subtitle">Track performance, discover insights, and make smarter decisions.</p></div>
-            <button className="date-button">Last 7 months <span>⌄</span></button>
-          </div>
-
-          <div className="demo-banner">ⓘ Demonstration dashboard — sample data only. Connect your business data source for live analytics.</div>
-
-          <div className="stats-grid">
-            <Stat title="Total Revenue" value="$84,254" change="+12.8%" positive icon={<DollarSign />} />
-            <Stat title="Total Profit" value="$32,420" change="+8.2%" positive icon={<TrendingUp />} />
-            <Stat title="Total Orders" value="2,845" change="+5.4%" positive icon={<Package />} />
-            <Stat title="Customers" value="1,249" change="-2.1%" positive={false} icon={<Users />} />
-          </div>
-
-          <div className="charts-grid">
-            <div className="panel revenue-panel">
-              <div className="panel-heading"><div><h3>Revenue Analytics</h3><p>Revenue and profit performance</p></div><span className="live-tag">● SAMPLE DATA</span></div>
-              <div className="chart-legend"><span><i className="legend-revenue" /> Revenue</span><span><i className="legend-profit" /> Profit</span></div>
-              <ResponsiveContainer width="100%" height={270}>
-                <AreaChart data={salesData}>
-                  <defs><linearGradient id="revenueFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#8b5cf6" stopOpacity={0.28} /><stop offset="95%" stopColor="#8b5cf6" stopOpacity={0} /></linearGradient></defs>
-                  <CartesianGrid stroke="#252b40" strokeDasharray="4 4" vertical={false} />
-                  <XAxis dataKey="month" stroke="#777f98" tickLine={false} axisLine={false} />
-                  <YAxis stroke="#777f98" tickLine={false} axisLine={false} tickFormatter={v => `$${v / 1000}k`} />
-                  <Tooltip contentStyle={{ background: '#171c2d', border: '1px solid #343b54', borderRadius: 10 }} />
-                  <Area type="monotone" dataKey="revenue" stroke="#9b7bff" strokeWidth={3} fill="url(#revenueFill)" />
-                  <Area type="monotone" dataKey="profit" stroke="#35c6b0" strokeWidth={2} fill="transparent" />
-                </AreaChart>
-              </ResponsiveContainer>
+          {page==="Dashboard"&&<>
+            <section className="welcome"><div><span className="eyebrow light">YOUR DATA. YOUR DECISIONS.</span><h1>Turn business data<br/>into <span>better decisions.</span></h1><p>Explore your data, discover patterns and make informed decisions with NEXUS BI.</p><button className="white-btn" onClick={()=>setPage("Data Workspace")}><Upload size={17}/> Upload your data</button></div><div className="welcome-icon"><ChartNoAxesCombined size={100}/></div></section>
+            <div className="section-heading"><div><h3>Workspace overview</h3><p>Your current analytics snapshot</p></div></div>
+            <div className="stats-grid">
+              <Stat icon={Rows3} label="Total records" value={analysis?analysis.rows.toLocaleString():"—"}/>
+              <Stat icon={Columns3} label="Data columns" value={analysis?analysis.columns:"—"}/>
+              <Stat icon={AlertTriangle} label="Missing values" value={analysis?analysis.missing_values:"—"}/>
+              <Stat icon={Database} label="Active dataset" value={dataset?"1":"0"}/>
             </div>
+            <div className="panel upload-panel"><div className="panel-icon"><Upload/></div><div><h3>Start with your data</h3><p>Upload a CSV or Excel file to generate analytics and insights.</p></div><button className="primary" onClick={()=>setPage("Data Workspace")}>Open workspace</button></div>
+            <div className="panel"><h3>Platform capabilities</h3><div className="capabilities"><Feature icon={ChartNoAxesCombined} title="Data Analytics" text="Explore numerical summaries and charts."/><Feature icon={Sparkles} title="AI Advisor" text="Ask questions about your uploaded dataset."/><Feature icon={TrendingUp} title="Forecasting" text="Explore simple linear trend estimates."/><Feature icon={FileText} title="Reports" text="Generate downloadable PDF summaries."/></div></div>
+          </>}
 
-            <div className="panel">
-              <div className="panel-heading"><div><h3>Sales Performance</h3><p>Monthly sales overview</p></div><span className="more">•••</span></div>
-              <ResponsiveContainer width="100%" height={300}>
-                <BarChart data={salesData}>
-                  <CartesianGrid stroke="#252b40" strokeDasharray="4 4" vertical={false} />
-                  <XAxis dataKey="month" stroke="#777f98" tickLine={false} axisLine={false} />
-                  <YAxis stroke="#777f98" tickLine={false} axisLine={false} />
-                  <Tooltip contentStyle={{ background: '#171c2d', border: '1px solid #343b54', borderRadius: 10 }} />
-                  <Bar dataKey="revenue" fill="#8b5cf6" radius={[5, 5, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
+          {page==="Data Workspace"&&<><div className="section-heading"><div><h3>Dataset manager</h3><p>Upload a CSV or Excel dataset (maximum 20 MB).</p></div></div><label className="dropzone"><Upload size={32}/><h3>Upload your business data</h3><p>Choose a .CSV, .XLSX or .XLS file</p><span className="primary">Browse files</span><input type="file" accept=".csv,.xlsx,.xls" onChange={e=>uploadFile(e.target.files?.[0])}/></label>{busy&&<p className="muted">Processing your dataset...</p>}{filename&&<div className="panel"><h3>Current dataset</h3><p>{filename}</p><p>{analysis?.rows} rows · {analysis?.columns} columns</p><button className="secondary" onClick={refreshAnalysis}><RefreshCw size={16}/> Refresh analysis</button></div>}</>}
 
-          <div className="bottom-grid">
-            <div className="panel transactions-panel">
-              <div className="panel-heading"><div><h3>Recent Transactions</h3><p>Latest business activity</p></div><button className="view-button">View all <ArrowUpRight size={15} /></button></div>
-              <div className="table-wrap"><table><thead><tr><th>TRANSACTION</th><th>CUSTOMER</th><th>PRODUCT</th><th>AMOUNT</th><th>STATUS</th></tr></thead>
-                <tbody>{transactions.map(t => <tr key={t.id}><td>{t.id}</td><td>{t.customer}</td><td>{t.product}</td><td className="amount">{t.amount}</td><td><span className={`status ${t.status.toLowerCase()}`}>{t.status}</span></td></tr>)}</tbody>
-              </table></div>
-            </div>
-            <div className="panel insight-panel">
-              <div className="ai-heading"><div className="ai-icon"><BrainCircuit size={21} /></div><div><h3>AI Business Insights</h3><p>Intelligence preview</p></div></div>
-              <div className="insight-highlight"><span>✦ INSIGHT</span><p>Revenue shows an upward trend in the sample dataset. Review monthly performance to identify growth opportunities.</p></div>
-              <button className="ai-button" onClick={() => setActive('AI Analyst')}>Explore AI Analyst <ArrowUpRight size={16} /></button>
-            </div>
-          </div>
-          <footer>© 2026 NEXUS BI · Smart Data. Smarter Decisions.</footer>
-        </section>
+          {page==="Analytics"&&<><div className="section-heading"><div><h3>Data analytics</h3><p>{filename||"Upload a dataset to begin."}</p></div><button className="secondary" onClick={refreshAnalysis}><RefreshCw size={16}/> Refresh</button></div>{analysis?<><div className="stats-grid"><Stat icon={Rows3} label="Rows" value={analysis.rows.toLocaleString()}/><Stat icon={Columns3} label="Columns" value={analysis.columns}/><Stat icon={AlertTriangle} label="Missing values" value={analysis.missing_values}/><Stat icon={Database} label="Duplicate rows" value={analysis.duplicate_rows}/></div><div className="panel"><h3>Data trends</h3><p className="muted">First 30 records · Numeric columns</p>{seriesNames.length?<ResponsiveContainer width="100%" height={310}><LineChart data={chartData}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="name"/><YAxis/><Tooltip/><Line type="monotone" dataKey={seriesNames[0]} stroke="#7966f5" strokeWidth={3}/></LineChart></ResponsiveContainer>:<p>No numeric columns available for charting.</p>}</div><div className="panel"><h3>Column statistics</h3><div className="table-wrap"><table><thead><tr><th>Column</th><th>Mean</th><th>Minimum</th><th>Maximum</th><th>Total</th></tr></thead><tbody>{Object.entries(analysis.statistics).map(([col,s])=><tr key={col}><td>{col}</td><td>{s.mean}</td><td>{s.min}</td><td>{s.max}</td><td>{s.sum}</td></tr>)}</tbody></table></div></div><div className="panel"><h3>Data preview</h3><div className="table-wrap"><table><thead><tr>{analysis.column_names.map(c=><th key={c}>{c}</th>)}</tr></thead><tbody>{analysis.preview.map((row,i)=><tr key={i}>{analysis.column_names.map(c=><td key={c}>{row[c]}</td>)}</tr>)}</tbody></table></div></div></>:<Empty onClick={()=>setPage("Data Workspace")}/>}</>}
+
+          {page==="AI Advisor"&&<><div className="section-heading"><div><h3><Sparkles size={19}/> AI Business Advisor</h3><p>Ask questions about your uploaded data.</p></div></div><div className="panel advisor"><div className="advisor-icon"><BrainCircuit size={34}/></div><h3>What would you like to understand?</h3><p className="muted">Ask about patterns, totals, missing data or business trends.</p><form onSubmit={askAI}><textarea value={question} onChange={e=>setQuestion(e.target.value)} placeholder="Example: Summarize my dataset and identify important trends..." required/><button className="primary" disabled={busy||!dataset}><Send size={16}/> {busy?"Analyzing...":"Ask NEXUS AI"}</button></form>{answer&&<div className="answer"><b>Analysis response</b><p>{answer}</p></div>}{!dataset&&<p className="muted">Upload a dataset first to use the advisor.</p>}</div></>}
+
+          {page==="Forecasting"&&<><div className="section-heading"><div><h3>Trend forecasting</h3><p>Generate a basic linear trend estimate from your first numeric column.</p></div><button className="primary" onClick={getForecast} disabled={!dataset||busy}>Generate forecast</button></div>{forecast&&<div className="panel"><h3>Forecast: {forecast.column}</h3><p className="muted">{forecast.method}</p><ResponsiveContainer width="100%" height={300}><BarChart data={forecast.forecast.map((v:number,i:number)=>({period:"Future "+(i+1),value:v}))}><CartesianGrid strokeDasharray="3 3"/><XAxis dataKey="period"/><YAxis/><Tooltip/><Bar dataKey="value" fill="#7966f5"/></BarChart></ResponsiveContainer><p className="muted">{forecast.note}</p></div>}{!dataset&&<Empty onClick={()=>setPage("Data Workspace")}/>}</>}
+
+          {page==="Reports"&&<><div className="section-heading"><div><h3>Reports centre</h3><p>Export a PDF summary of your uploaded dataset.</p></div></div><div className="panel report-card"><FileText size={42}/><h3>NEXUS BI Data Report</h3><p>Includes dataset dimensions, missing values, duplicates and numeric column summaries.</p><button className="primary" onClick={downloadReport} disabled={!dataset}><FileText size={17}/> Download PDF report</button>{!dataset&&<p className="muted">Upload a dataset to enable reports.</p>}</div></>}
+        </div>
       </main>
     </div>
-  )
+  );
 }
 
-function Stat({ title, value, change, positive, icon }: { title: string; value: string; change: string; positive: boolean; icon: React.ReactNode }) {
-  return <div className="stat-card"><div className="stat-top"><span>{title}</span><div className="stat-icon">{icon}</div></div><h2>{value}</h2><div className={`stat-change ${positive ? 'positive' : 'negative'}`}>{positive ? <TrendingUp size={14} /> : <TrendingDown size={14} />}{change}<span> vs last period</span></div></div>
-}
+function Stat({icon:Icon,label,value}:any){return <div className="stat-card"><div className="stat-icon"><Icon size={20}/></div><p>{label}</p><strong>{value}</strong></div>}
+function Feature({icon:Icon,title,text}:any){return <div className="feature"><Icon size={23}/><div><b>{title}</b><p>{text}</p></div></div>}
+function Empty({onClick}:any){return <div className="panel empty"><Database size={35}/><h3>No dataset loaded</h3><p>Upload a file to unlock this workspace.</p><button className="primary" onClick={onClick}>Upload dataset</button></div>}
 
-export default App
